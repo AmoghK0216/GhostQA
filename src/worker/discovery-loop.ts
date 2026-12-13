@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import type { Page } from "playwright";
 import { bindDiscoveryDecision, captureDiscoveryState, type DiscoveryState } from "./discovery-binding.js";
 import { executeFixtureTransition, type FixtureTransition, type FixtureTransitionResult } from "./fixture-transition.js";
@@ -9,9 +10,9 @@ export interface DiscoveryObservation {
   readonly controls: readonly FixtureControl[];
   readonly edges: readonly FixtureTransition[];
 }
-export type DiscoveryPlanner = (observation: DiscoveryObservation) => Promise<unknown>;
+export type DiscoveryPlanner = (observation: DiscoveryObservation, signal: AbortSignal) => Promise<unknown>;
 type Evidence = Extract<FixtureTransitionResult, { ok: true }>["evidence"];
-export type DiscoveryStopReason = "cancelled" | "terminal" | "repeat" | "budget" | "action-quota" | "model-failure" | "invalid-decision" | "stale-state" | "unknown-control" | "execution-failed" | "observation-failure";
+export type DiscoveryStopReason = "cancelled" | "terminal" | "repeat" | "budget" | "action-quota" | "deadline" | "model-failure" | "invalid-decision" | "stale-state" | "unknown-control" | "execution-failed" | "observation-failure";
 export interface DiscoveryRunResult {
   readonly stopReason: DiscoveryStopReason;
   readonly edges: readonly FixtureTransition[];
@@ -20,18 +21,23 @@ export interface DiscoveryRunResult {
   readonly actions: number;
 }
 
-async function requestDecision(planner: DiscoveryPlanner, observation: DiscoveryObservation, signal?: AbortSignal): Promise<unknown> {
+class RunDeadlineError extends Error {}
+async function requestDecision(planner: DiscoveryPlanner, observation: DiscoveryObservation, remainingMs: number, signal?: AbortSignal): Promise<unknown> {
+  const controller = new AbortController();
+  const runDeadline = remainingMs <= 60_000;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
-  const operation = Promise.resolve().then(() => { signal?.throwIfAborted(); return planner(observation); });
+  const operation = Promise.resolve().then(() => { controller.signal.throwIfAborted(); return planner(observation, controller.signal); });
   try {
     return await Promise.race([
       operation,
       new Promise<never>((_resolve, reject) => {
-        abort = () => reject(new Error("Cancelled."));
+        abort = () => { controller.abort(); reject(new Error("Cancelled.")); };
         if (signal?.aborted) abort(); else signal?.addEventListener("abort", abort, { once: true });
       }),
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Planner deadline exceeded.")), 60_000); }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => { controller.abort(); reject(runDeadline ? new RunDeadlineError() : new Error("Planner deadline exceeded.")); }, Math.min(60_000, Math.max(0, remainingMs)));
+      }),
     ]);
   } catch (error) {
     if (signal?.aborted) {
@@ -45,13 +51,18 @@ async function requestDecision(planner: DiscoveryPlanner, observation: Discovery
     if (abort) signal?.removeEventListener("abort", abort);
   }
 }
-
 /** Sequential fixture discovery. The planner sees observations, never browser handles. */
-export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner, options: { maxDecisions?: number; maxActions?: number; signal?: AbortSignal } = {}): Promise<DiscoveryRunResult> {
+export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner, options: { maxDecisions?: number; maxActions?: number; maxElapsedMs?: number; clock?: () => number; signal?: AbortSignal } = {}): Promise<DiscoveryRunResult> {
   const maxDecisions = options.maxDecisions ?? 8;
   if (!Number.isInteger(maxDecisions) || maxDecisions < 1 || maxDecisions > 8) throw new RangeError("maxDecisions must be an integer from 1 to 8.");
   const maxActions = options.maxActions ?? 8;
   if (!Number.isInteger(maxActions) || maxActions < 0 || maxActions > 8) throw new RangeError("maxActions must be an integer from 0 to 8.");
+  const maxElapsedMs = options.maxElapsedMs ?? 360_000;
+  if (!Number.isFinite(maxElapsedMs) || maxElapsedMs < 0) throw new RangeError("maxElapsedMs must be a finite nonnegative number.");
+  const clock = options.clock ?? (() => performance.now());
+  const now = () => { const value = clock(); if (!Number.isFinite(value)) throw new RangeError("clock must return finite milliseconds."); return value; };
+  const startedAt = now();
+  const expired = () => now() - startedAt >= maxElapsedMs;
   const edges: FixtureTransition[] = [];
   const evidence: Evidence[] = [];
   const attempted = new Set<string>();
@@ -61,22 +72,26 @@ export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner,
   const result = (stopReason: DiscoveryStopReason): DiscoveryRunResult => ({ stopReason, edges, evidence, decisions, actions });
   try {
     if (options.signal?.aborted) return result("cancelled");
+    if (expired()) return result("deadline");
     try { state = await captureDiscoveryState(page); } catch { return result("observation-failure"); }
     while (decisions < maxDecisions) {
       if (options.signal?.aborted) return result("cancelled");
+      if (expired()) return result("deadline");
       const path = new URL(page.url()).pathname;
       let proposal: unknown;
       try {
         decisions += 1;
-        proposal = await requestDecision(planner, { stateId: state.stateId, path, controls: state.controls, edges: structuredClone(edges) }, options.signal);
-      } catch { return result(options.signal?.aborted ? "cancelled" : "model-failure"); }
+        proposal = await requestDecision(planner, { stateId: state.stateId, path, controls: state.controls, edges: structuredClone(edges) }, Math.max(0, maxElapsedMs - (now() - startedAt)), options.signal);
+      } catch (error) { return result(options.signal?.aborted ? "cancelled" : error instanceof RunDeadlineError || expired() ? "deadline" : "model-failure"); }
       if (options.signal?.aborted) return result("cancelled");
+      if (expired()) return result("deadline");
       const bound = await bindDiscoveryDecision(state, proposal);
       if (!bound.ok) return result(bound.reason);
       if (bound.action.type === "terminal") return result("terminal");
       const key = JSON.stringify([path, state.controls, bound.action.controlId]);
       if (attempted.has(key)) return result("repeat");
       if (options.signal?.aborted) return result("cancelled");
+      if (expired()) return result("deadline");
       if (actions >= maxActions) return result("action-quota");
       attempted.add(key);
       actions += 1;
