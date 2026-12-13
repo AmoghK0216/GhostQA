@@ -10,5 +10,11 @@ export interface StorageContract {
 export interface ProjectRepository {
   saveProject(id: string, input: TargetScopeInput): TargetScopeResult;
   getProject(id: string): TargetScope | null;
+  getRunState(id: string): RunState | null;
+  transitionRun(id: string, expected: RunState, next: RunState): RunTransitionResult;
   close(): void;
 }
+
+export type RunState = "queued" | "running" | "awaiting-sign-in" | "completed" | "cancelled" | "limited" | "failed" | "interrupted";
+export type RunTransitionResult = { readonly ok: true; readonly state: RunState } |
+  { readonly ok: false; readonly reason: "not-found" | "state-mismatch" | "invalid-transition" };

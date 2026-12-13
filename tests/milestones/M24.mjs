@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { openProjectRepository } from "../../dist/storage/sqlite-repository.js";
+
+test("run transitions persist only legal changes and reject stale or illegal requests", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghostqa-m24-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "runs.sqlite");
+  let repository = openProjectRepository(path);
+  repository.close();
+  const database = new DatabaseSync(path);
+  database.prepare("INSERT INTO runs (id, state) VALUES (?, ?)").run("run-1", "queued");
+  database.close();
+  repository = openProjectRepository(path);
+  assert.equal(repository.getRunState("run-1"), "queued");
+  assert.deepEqual(repository.transitionRun("missing", "queued", "running"), { ok: false, reason: "not-found" });
+  assert.deepEqual(repository.transitionRun("run-1", "queued", "completed"), { ok: false, reason: "invalid-transition" });
+  assert.equal(repository.getRunState("run-1"), "queued");
+  assert.deepEqual(repository.transitionRun("run-1", "queued", "running"), { ok: true, state: "running" });
+  assert.deepEqual(repository.transitionRun("run-1", "queued", "cancelled"), { ok: false, reason: "state-mismatch" });
+  repository.close();
+  repository = openProjectRepository(path);
+  assert.equal(repository.getRunState("run-1"), "running");
+  assert.deepEqual(repository.transitionRun("run-1", "running", "completed"), { ok: true, state: "completed" });
+  assert.deepEqual(repository.transitionRun("run-1", "completed", "running"), { ok: false, reason: "invalid-transition" });
+  repository.close();
+  repository = openProjectRepository(path);
+  assert.equal(repository.getRunState("run-1"), "completed");
+  repository.close();
+});
+
+test("a failed database update rolls back and leaves the repository usable", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "ghostqa-m24-rollback-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "runs.sqlite");
+  let repository = openProjectRepository(path);
+  repository.close();
+  const database = new DatabaseSync(path);
+  database.exec("INSERT INTO runs (id, state) VALUES ('run-1', 'queued'); CREATE TRIGGER fail_transition BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END;");
+  repository = openProjectRepository(path);
+  assert.throws(() => repository.transitionRun("run-1", "queued", "running"), /synthetic failure/);
+  assert.equal(repository.getRunState("run-1"), "queued");
+  database.exec("DROP TRIGGER fail_transition");
+  assert.deepEqual(repository.transitionRun("run-1", "queued", "running"), { ok: true, state: "running" });
+  repository.close();
+  database.close();
+  repository = openProjectRepository(path);
+  assert.equal(repository.getRunState("run-1"), "running");
+  repository.close();
+});

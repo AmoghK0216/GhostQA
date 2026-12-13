@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { ProjectRepository, StorageContract } from "./repository.js";
+import type { ProjectRepository, RunState, StorageContract } from "./repository.js";
 import { validateTargetScope } from "../scope/target-scope.js";
 
 /** Open only a newly created disposable diagnostic database. */
@@ -41,7 +41,7 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
     database.exec("BEGIN IMMEDIATE");
     try {
       const version = database.prepare("PRAGMA user_version").get()?.user_version;
-      if (version !== 0 && version !== 1) throw new Error("Unsupported project database version.");
+      if (version !== 0 && version !== 1 && version !== 2) throw new Error("Unsupported project database version.");
       if (version === 0) {
         database.exec(`CREATE TABLE projects (
           id TEXT PRIMARY KEY NOT NULL,
@@ -54,6 +54,9 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
           authorized INTEGER NOT NULL CHECK (authorized = 1)
         ); PRAGMA user_version = 1;`);
       }
+      if (version === 0 || version === 1) {
+        database.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'awaiting-sign-in', 'completed', 'cancelled', 'limited', 'failed', 'interrupted'))); PRAGMA user_version = 2;`);
+      }
       database.exec("COMMIT");
     } catch (error) { database.exec("ROLLBACK"); throw error; }
     const save = database.prepare(`INSERT INTO projects (id, profile, target_url, origin, path_prefix, asset_origins, excluded_paths, authorized)
@@ -64,7 +67,39 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
     const checkId = (id: string) => {
       if (typeof id !== "string" || id.length === 0 || id.length > 200 || id.trim() !== id) throw new Error("Invalid project ID.");
     };
+    const transitions: Record<RunState, readonly RunState[]> = {
+      queued: ["running", "cancelled", "interrupted"],
+      running: ["awaiting-sign-in", "completed", "cancelled", "limited", "failed", "interrupted"],
+      "awaiting-sign-in": ["running", "cancelled", "failed", "interrupted"],
+      completed: [], cancelled: [], limited: [], failed: [], interrupted: [],
+    };
+    const readState = database.prepare("SELECT state FROM runs WHERE id = ?");
+    const updateState = database.prepare("UPDATE runs SET state = ? WHERE id = ? AND state = ?");
+    const getState = (id: string): RunState | null => {
+      const state = readState.get(id)?.state;
+      if (state === undefined) return null;
+      if (typeof state !== "string" || !Object.hasOwn(transitions, state)) throw new Error("Invalid stored run state.");
+      return state as RunState;
+    };
     return {
+      getRunState(id) { checkId(id); return getState(id); },
+      transitionRun(id, expected, next) {
+        checkId(id);
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const current = getState(id);
+          let result: ReturnType<ProjectRepository["transitionRun"]>;
+          if (current === null) result = { ok: false, reason: "not-found" };
+          else if (current !== expected) result = { ok: false, reason: "state-mismatch" };
+          else if (!transitions[current].includes(next)) result = { ok: false, reason: "invalid-transition" };
+          else {
+            if (updateState.run(next, id, current).changes !== 1) throw new Error("Run transition lost.");
+            result = { ok: true, state: next };
+          }
+          database.exec("COMMIT");
+          return result;
+        } catch (error) { database.exec("ROLLBACK"); throw error; }
+      },
       saveProject(id, input) {
         checkId(id);
         const result = validateTargetScope(input);
