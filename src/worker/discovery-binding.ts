@@ -21,7 +21,7 @@ interface InternalState extends DiscoveryState {
 /** The target is a captured identity, not permission to dispatch. M10 must
  * revalidate immediately before its browser action; this check is not atomic. */
 export type BoundDecision =
-  | { readonly type: "click"; readonly controlId: string; resolveTarget(): Promise<ElementHandle | null> }
+  | { readonly type: "click"; readonly controlId: string; resolveTarget(): Promise<ElementHandle | null>; dispatch(): Promise<boolean> }
   | { readonly type: "terminal"; readonly message: string };
 export type BindingResult =
   | { readonly ok: true; readonly action: BoundDecision }
@@ -77,6 +77,10 @@ export async function captureDiscoveryState(page: Page): Promise<DiscoveryState>
   }
 }
 
+export function isDiscoveryStateForPage(state: DiscoveryState, page: Page): boolean {
+  return activeStates.get(page) === state;
+}
+
 /** Validate data against the live capture; no action is dispatched here. */
 export async function bindDiscoveryDecision(state: DiscoveryState, proposal: unknown): Promise<BindingResult> {
   const parsed = parseDiscoveryDecision(proposal);
@@ -93,5 +97,19 @@ export async function bindDiscoveryDecision(state: DiscoveryState, proposal: unk
       const valid = await target.evaluate((element) => element.isConnected) && await target.isVisible();
       return valid && await current(internal) ? target : null;
     } catch { return null; }
+  }, async dispatch() {
+    if (!await current(internal)) return false;
+    try {
+      return await internal.page.evaluate(({ watch, element }) => {
+        if (watch.observer.takeRecords().length) watch.changed = true;
+        if (watch.changed || watch.document !== document || watch.url !== location.href ||
+            !element.isConnected || !(element instanceof HTMLElement)) return false;
+        const style = getComputedStyle(element);
+        if (style.display === "none" || style.visibility !== "visible" ||
+            element.getClientRects().length === 0 || element.matches(":disabled")) return false;
+        element.click();
+        return true;
+      }, { watch: internal.watch, element: target });
+    } catch { return false; }
   } } };
 }
