@@ -1,5 +1,42 @@
-# Keep the initial publication limited to these root files.
+# Publish application source and build inputs explicitly.
 *
 !/.gitignore
-!/README.md
 !/.env.example
+!/package.json
+!/package-lock.json
+!/.npmrc
+!/.node-version
+!/.nvmrc
+!/tsconfig*.json
+!/src/
+!/src/**
+!/scripts/
+!/scripts/**
+!/tests/
+!/tests/**
+
+# Keep local configuration, sensitive files and generated output private.
+**/.agents/
+**/.codex/
+**/docs/
+**/.env*
+**/.npmrc
+**/*.local
+**/*.local.*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/id_rsa*
+**/id_ed25519*
+**/secrets/
+**/credentials/
+**/application.properties
+**/node_modules/
+**/dist/
+**/coverage/
+**/artifacts/
+**/*.log
+**/*.md
+!/.env.example
+!/README.md
