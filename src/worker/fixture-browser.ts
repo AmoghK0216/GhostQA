@@ -1,11 +1,14 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
 import type { Browser, BrowserContext, Page } from "playwright";
+import { observeFixtureControls, resolveFixtureControl } from "./fixture-observation.js";
 import { createNavigationHome } from "../fixtures/navigation-home.js";
 
 export interface FixtureBrowser {
   readonly page: Page;
   readonly origin: string;
+  observeControls(): ReturnType<typeof observeFixtureControls>;
+  resolveControl(id: string): ReturnType<typeof resolveFixtureControl>;
   close(): Promise<void>;
 }
 
@@ -66,7 +69,7 @@ export async function launchFixtureBrowser(): Promise<FixtureBrowser> {
     });
     const page = await context.newPage();
     await page.goto(origin);
-    return { page, origin, close };
+    return { page, origin, observeControls: () => observeFixtureControls(page), resolveControl: (id) => resolveFixtureControl(page, id), close };
   } catch (error) {
     await Promise.allSettled([close()]);
     throw error;
