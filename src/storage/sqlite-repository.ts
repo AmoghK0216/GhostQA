@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { ProjectRepository, RunState, StorageContract } from "./repository.js";
 import { validateTargetScope } from "../scope/target-scope.js";
@@ -41,7 +42,7 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
     database.exec("BEGIN IMMEDIATE");
     try {
       const version = database.prepare("PRAGMA user_version").get()?.user_version;
-      if (version !== 0 && version !== 1 && version !== 2) throw new Error("Unsupported project database version.");
+      if (version !== 0 && version !== 1 && version !== 2 && version !== 3) throw new Error("Unsupported project database version.");
       if (version === 0) {
         database.exec(`CREATE TABLE projects (
           id TEXT PRIMARY KEY NOT NULL,
@@ -56,6 +57,9 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
       }
       if (version === 0 || version === 1) {
         database.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'awaiting-sign-in', 'completed', 'cancelled', 'limited', 'failed', 'interrupted'))); PRAGMA user_version = 2;`);
+      }
+      if (version !== 3) {
+        database.exec(`CREATE TABLE run_snapshots (run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), project_id TEXT NOT NULL REFERENCES projects(id), scope_json TEXT NOT NULL, snapshot_version INTEGER NOT NULL CHECK (snapshot_version = 1), snapshot_hash TEXT NOT NULL); PRAGMA user_version = 3;`);
       }
       database.exec("COMMIT");
     } catch (error) { database.exec("ROLLBACK"); throw error; }
@@ -81,7 +85,36 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
       if (typeof state !== "string" || !Object.hasOwn(transitions, state)) throw new Error("Invalid stored run state.");
       return state as RunState;
     };
+    const insertRun = database.prepare("INSERT INTO runs (id, state) VALUES (?, 'queued')");
+    const insertSnapshot = database.prepare("INSERT INTO run_snapshots (run_id, project_id, scope_json, snapshot_version, snapshot_hash) VALUES (?, ?, ?, 1, ?)");
+    const readRun = database.prepare("SELECT runs.state, run_snapshots.* FROM runs JOIN run_snapshots ON runs.id = run_snapshots.run_id WHERE runs.id = ?");
     return {
+      createRun(projectId) {
+        checkId(projectId);
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          const scope = this.getProject(projectId);
+          if (!scope) { database.exec("COMMIT"); return { ok: false, reason: "project-not-found" }; }
+          const id = randomUUID();
+          const scopeJson = JSON.stringify(scope);
+          const snapshotHash = createHash("sha256").update(scopeJson).digest("hex");
+          insertRun.run(id);
+          insertSnapshot.run(id, projectId, scopeJson, snapshotHash);
+          database.exec("COMMIT");
+          return { ok: true, run: { id, projectId, state: "queued", scope, snapshotVersion: 1, snapshotHash } };
+        } catch (error) { database.exec("ROLLBACK"); throw error; }
+      },
+      getRun(id) {
+        checkId(id);
+        const row = readRun.get(id);
+        if (!row) return null;
+        if (typeof row.project_id !== "string" || typeof row.scope_json !== "string" || row.snapshot_version !== 1 || typeof row.snapshot_hash !== "string" || createHash("sha256").update(row.scope_json).digest("hex") !== row.snapshot_hash) throw new Error("Invalid stored run snapshot.");
+        const scope: unknown = JSON.parse(row.scope_json);
+        if (!scope || typeof scope !== "object" || Array.isArray(scope)) throw new Error("Invalid stored run snapshot.");
+        const state = getState(id);
+        if (!state) throw new Error("Invalid stored run state.");
+        return { id, projectId: row.project_id, state, scope: scope as import("../scope/target-scope.js").TargetScope, snapshotVersion: 1, snapshotHash: row.snapshot_hash };
+      },
       getRunState(id) { checkId(id); return getState(id); },
       transitionRun(id, expected, next) {
         checkId(id);

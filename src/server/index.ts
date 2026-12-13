@@ -47,13 +47,20 @@ const server = createServer(async (request, response) => {
     return;
   }
   const match = request.url?.match(/^\/api\/projects\/([A-Za-z0-9_-]{1,200})$/);
-  if (!match || (request.method !== "GET" && request.method !== "PUT")) { response.writeHead(404).end(); return; }
+  const createRunMatch = request.url?.match(/^\/api\/projects\/([A-Za-z0-9_-]{1,200})\/runs$/);
+  const runMatch = request.url?.match(/^\/api\/runs\/([A-Za-z0-9_-]{1,200})$/);
+  if (!(match && (request.method === "GET" || request.method === "PUT")) && !(createRunMatch && request.method === "POST") && !(runMatch && request.method === "GET")) { response.writeHead(404).end(); return; }
   const json = (status: number, value: unknown) => {
     response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     response.end(JSON.stringify(value));
   };
   try {
-    if (request.method === "GET") {
+    if (runMatch && request.method === "GET") {
+      const run = projectRepository().getRun(runMatch[1]);
+      if (!run) { json(404, { error: "run-not-found" }); return; }
+      json(200, run); return;
+    }
+    if (match && request.method === "GET") {
       const project = projectRepository().getProject(match[1]);
       if (!project) { json(404, { error: "project-not-found" }); return; }
       json(200, project);
@@ -62,6 +69,11 @@ const server = createServer(async (request, response) => {
     if (request.headers.origin !== origin || request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
       json(403, { error: "write-forbidden" }); return;
     }
+    if (createRunMatch) {
+      const result = projectRepository().createRun(createRunMatch[1]);
+      json(result.ok ? 201 : 404, result); return;
+    }
+    if (!match) { response.writeHead(404).end(); return; }
     const chunks: Buffer[] = [];
     let bodyLength = 0;
     for await (const chunk of request) {
