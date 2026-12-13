@@ -13,7 +13,7 @@ const digestPattern = /^(?:sha256:)?[a-f0-9]{64}$/;
 
 function digestValue(value: string): string { return value.replace(/^sha256:/, ""); }
 
-async function readJson(url: URL, init: RequestInit, timeout: number): Promise<unknown> {
+export async function readJson(url: URL, init: RequestInit, timeout: number): Promise<unknown> {
   const response = await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeout) });
   if (!response.ok || !response.body) throw new Error("Ollama request failed.");
   const reader = response.body.getReader();

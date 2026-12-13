@@ -4,6 +4,12 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { observeFixtureControls, resolveFixtureControl } from "./fixture-observation.js";
 import { createNavigationHome } from "../fixtures/navigation-home.js";
 
+const fixturePages = new WeakMap<Page, string>();
+
+export function isFixturePage(page: Page): boolean {
+  return fixturePages.get(page) === new URL(page.url()).origin;
+}
+
 export interface FixtureBrowser {
   readonly page: Page;
   readonly origin: string;
@@ -69,6 +75,7 @@ export async function launchFixtureBrowser(): Promise<FixtureBrowser> {
     });
     const page = await context.newPage();
     await page.goto(origin);
+    fixturePages.set(page, origin);
     return { page, origin, observeControls: () => observeFixtureControls(page), resolveControl: (id) => resolveFixtureControl(page, id), close };
   } catch (error) {
     await Promise.allSettled([close()]);
