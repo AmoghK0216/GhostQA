@@ -1,13 +1,22 @@
+import { createAssertionFixture } from "./assertion.js";
 import { createNavigationHome } from "./navigation-home.js";
 
+const fixtures = new Map([
+  ["navigation-home", createNavigationHome],
+  ["assertion-healthy", () => createAssertionFixture("healthy")],
+  ["assertion-defective", () => createAssertionFixture("defective")],
+  ["browser-abort", () => createAssertionFixture("browser-abort")],
+]);
+
 const [name, ...extra] = process.argv.slice(2);
-if (name !== "navigation-home" || extra.length > 0) {
-  console.error("Usage: npm run fixture -- navigation-home");
+const createFixture = fixtures.get(name);
+if (!createFixture || extra.length > 0) {
+  console.error(`Usage: npm run fixture -- <${[...fixtures.keys()].join(" | ")}>`);
   process.exit(1);
 }
 
 const host = "127.0.0.1";
-const server = createNavigationHome();
+const server = createFixture();
 server.listen(0, host, () => {
   const address = server.address();
   if (address && typeof address !== "string") {
