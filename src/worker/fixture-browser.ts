@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { observeFixtureControls, resolveFixtureControl } from "./fixture-observation.js";
 import { createNavigationHome } from "../fixtures/navigation-home.js";
+import { createAssertionFixture } from "../fixtures/assertion.js";
 
 const fixturePages = new WeakMap<Page, string>();
 
@@ -25,8 +26,8 @@ function closeFixture(server: Server): Promise<void> {
   });
 }
 
-export async function launchFixtureBrowser(): Promise<FixtureBrowser> {
-  const fixture = createNavigationHome();
+export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" = "navigation-home"): Promise<FixtureBrowser> {
+  const fixture = kind === "assertion" ? createAssertionFixture("healthy") : createNavigationHome();
   const ready = once(fixture, "listening");
   fixture.listen(0, "127.0.0.1");
 
@@ -74,7 +75,7 @@ export async function launchFixtureBrowser(): Promise<FixtureBrowser> {
       return route.abort("blockedbyclient");
     });
     const page = await context.newPage();
-    await page.goto(origin);
+    await page.goto(kind === "assertion" ? `${origin}/start` : origin);
     fixturePages.set(page, origin);
     return { page, origin, observeControls: () => observeFixtureControls(page), resolveControl: (id) => resolveFixtureControl(page, id), close };
   } catch (error) {

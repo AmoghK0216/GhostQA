@@ -11,7 +11,8 @@ export interface FunctionalProposal {
 }
 export interface FunctionalValidationContext {
   readonly evidence: readonly { readonly id: string; readonly workflowId: string; readonly stateId: string; readonly controlId: string; readonly destinationStateId: string }[];
-  readonly rules: readonly { readonly id: string; readonly workflowId: string; readonly expected: number }[];
+  /** Trusted fixture catalog binds each rule to the observed state where its assertion applies. Never accept this binding from a model proposal. */
+  readonly rules: readonly { readonly id: string; readonly workflowId: string; readonly expected: number; readonly terminalStateId: string }[];
 }
 export type FunctionalValidationResult =
   | { readonly executable: true; readonly proposal: FunctionalProposal }
@@ -77,6 +78,7 @@ export function validateFunctionalProposal(value: unknown, context: FunctionalVa
   const ruleId = data.expectation.ruleId;
   const rules = context.rules.filter((rule) => rule.id === ruleId && rule.workflowId === data.workflowId);
   if (rules.length !== 1) return fail("unsupported-expectation");
+  if (!text(rules[0].terminalStateId) || rules[0].terminalStateId !== previousDestination) return fail("evidence-mismatch");
   if (rules[0].expected !== data.assertion.expected) return fail("expectation-mismatch");
   return { executable: true, proposal: data as unknown as FunctionalProposal };
 }

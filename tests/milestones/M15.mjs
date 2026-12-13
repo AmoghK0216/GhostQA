@@ -5,7 +5,7 @@ import { validateFunctionalProposal } from "../../dist/worker/functional-proposa
 const proposal = () => ({ schemaVersion: 1, id: "check-1", workflowId: "workflow-1", evidenceIds: ["edge-1"],
   steps: [{ type: "click", stateId: "state-1", controlId: "control-0" }],
   assertion: { type: "fixture-confirmed-items", expected: 2 }, expectation: { source: "fixture-rule", ruleId: "rule-1" } });
-const context = { evidence: [{ id: "edge-1", workflowId: "workflow-1", stateId: "state-1", controlId: "control-0", destinationStateId: "state-2" }], rules: [{ id: "rule-1", workflowId: "workflow-1", expected: 2 }] };
+const context = { evidence: [{ id: "edge-1", workflowId: "workflow-1", stateId: "state-1", controlId: "control-0", destinationStateId: "state-2" }], rules: [{ id: "rule-1", workflowId: "workflow-1", expected: 2, terminalStateId: "state-2" }] };
 
 test("a supported evidence-backed fixture rule is executable", () => {
   const input = proposal();
@@ -21,9 +21,9 @@ test("steps and rules must match the cited workflow evidence", () => {
   const wrongState = proposal();
   wrongState.steps[0].stateId = "other-state";
   assert.deepEqual(validateFunctionalProposal(wrongState, context), { executable: false, reason: "evidence-mismatch" });
-  const crossWorkflow = { ...context, rules: [{ id: "rule-1", workflowId: "another-workflow", expected: 2 }] };
+  const crossWorkflow = { ...context, rules: [{ id: "rule-1", workflowId: "another-workflow", expected: 2, terminalStateId: "state-2" }] };
   assert.deepEqual(validateFunctionalProposal(proposal(), crossWorkflow), { executable: false, reason: "unsupported-expectation" });
-  const twoEdges = { ...context, evidence: [...context.evidence, { id: "edge-2", workflowId: "workflow-1", stateId: "state-2", controlId: "control-1", destinationStateId: "state-3" }] };
+  const twoEdges = { ...context, rules: [{ ...context.rules[0], terminalStateId: "state-3" }], evidence: [...context.evidence, { id: "edge-2", workflowId: "workflow-1", stateId: "state-2", controlId: "control-1", destinationStateId: "state-3" }] };
   const reordered = proposal();
   reordered.evidenceIds = ["edge-2", "edge-1"];
   reordered.steps.push({ type: "click", stateId: "state-2", controlId: "control-1" });
@@ -68,4 +68,20 @@ test("missing and unrelated evidence, oversized inputs and executable payloads a
   const unsafe = proposal();
   unsafe.steps[0] = { type: "javascript", script: "throw Error()" };
   assert.equal(validateFunctionalProposal(unsafe, context).executable, false);
+});
+
+
+
+test("a partial cited path cannot satisfy a rule bound to its later assertion state", () => {
+  const evidence = [
+    { id: "edge-1", workflowId: "workflow-1", stateId: "state-1", controlId: "control-0", destinationStateId: "state-2" },
+    { id: "edge-2", workflowId: "workflow-1", stateId: "state-2", controlId: "control-1", destinationStateId: "state-3" },
+  ];
+  const context = { evidence, rules: [{ id: "rule-1", workflowId: "workflow-1", expected: 2, terminalStateId: "state-3" }] };
+  const partial = proposal();
+  assert.equal(validateFunctionalProposal(partial, context).executable, false);
+  const full = proposal();
+  full.evidenceIds.push("edge-2");
+  full.steps.push({ type: "click", stateId: "state-2", controlId: "control-1" });
+  assert.equal(validateFunctionalProposal(full, context).executable, true);
 });

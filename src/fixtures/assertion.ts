@@ -25,13 +25,17 @@ export function createAssertionFixture(variant: "healthy" | "defective" | "brows
       return;
     }
 
+    if (request.method === "GET" && request.url === "/start") {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end('<!doctype html><html><body><main><a href="/assertion">Open item confirmation</a></main></body></html>');
+      return;
+    }
     if (request.method === "POST" && request.url === "/confirm") {
       if (variant === "browser-abort") {
         response.destroy(new FixtureBrowserAbort());
         return;
       }
       confirmedItems = variant === "healthy" ? 2 : 1;
-    } else if (request.method !== "GET" || request.url !== "/") {
+    } else if (request.method !== "GET" || (request.url !== "/" && request.url !== "/assertion")) {
       response.writeHead(404).end();
       return;
     }
