@@ -70,8 +70,8 @@ const server = createServer(async (request, response) => {
       json(403, { error: "write-forbidden" }); return;
     }
     if (createRunMatch) {
-      const result = projectRepository().createRun(createRunMatch[1]);
-      json(result.ok ? 201 : 404, result); return;
+      const result = projectRepository().createRun(createRunMatch[1], request.headers["idempotency-key"] as string | undefined);
+      json(result.ok ? 201 : result.reason === "project-not-found" ? 404 : result.reason === "creation-key-conflict" ? 409 : 400, result); return;
     }
     if (!match) { response.writeHead(404).end(); return; }
     const chunks: Buffer[] = [];

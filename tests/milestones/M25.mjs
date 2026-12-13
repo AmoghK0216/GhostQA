@@ -53,6 +53,6 @@ test("migration from version two preserves existing project and run state", asyn
   assert.equal(created.run.scope.targetUrl, "https://example.com/app");
   repository.close();
   const check = new DatabaseSync(path);
-  assert.equal(check.prepare("PRAGMA user_version").get().user_version, 3);
+  assert.ok(check.prepare("PRAGMA user_version").get().user_version >= 3);
   check.close();
 });

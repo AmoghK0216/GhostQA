@@ -39,10 +39,11 @@ export function openSqliteContract(databasePath: string): StorageContract {
 export function openProjectRepository(databasePath: string): ProjectRepository {
   const database = new DatabaseSync(databasePath, { enableForeignKeyConstraints: true });
   try {
+    database.exec("PRAGMA busy_timeout = 5000");
     database.exec("BEGIN IMMEDIATE");
     try {
       const version = database.prepare("PRAGMA user_version").get()?.user_version;
-      if (version !== 0 && version !== 1 && version !== 2 && version !== 3) throw new Error("Unsupported project database version.");
+      if (version !== 0 && version !== 1 && version !== 2 && version !== 3 && version !== 4) throw new Error("Unsupported project database version.");
       if (version === 0) {
         database.exec(`CREATE TABLE projects (
           id TEXT PRIMARY KEY NOT NULL,
@@ -58,8 +59,11 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
       if (version === 0 || version === 1) {
         database.exec(`CREATE TABLE runs (id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'awaiting-sign-in', 'completed', 'cancelled', 'limited', 'failed', 'interrupted'))); PRAGMA user_version = 2;`);
       }
-      if (version !== 3) {
+      if (version !== 3 && version !== 4) {
         database.exec(`CREATE TABLE run_snapshots (run_id TEXT PRIMARY KEY NOT NULL REFERENCES runs(id), project_id TEXT NOT NULL REFERENCES projects(id), scope_json TEXT NOT NULL, snapshot_version INTEGER NOT NULL CHECK (snapshot_version = 1), snapshot_hash TEXT NOT NULL); PRAGMA user_version = 3;`);
+      }
+      if (version !== 4) {
+        database.exec(`CREATE TABLE run_creation_keys (creation_key TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL UNIQUE REFERENCES runs(id), project_id TEXT NOT NULL REFERENCES projects(id)); PRAGMA user_version = 4;`);
       }
       database.exec("COMMIT");
     } catch (error) { database.exec("ROLLBACK"); throw error; }
@@ -87,12 +91,25 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
     };
     const insertRun = database.prepare("INSERT INTO runs (id, state) VALUES (?, 'queued')");
     const insertSnapshot = database.prepare("INSERT INTO run_snapshots (run_id, project_id, scope_json, snapshot_version, snapshot_hash) VALUES (?, ?, ?, 1, ?)");
+    const readCreationKey = database.prepare("SELECT run_id, project_id FROM run_creation_keys WHERE creation_key = ?");
+    const insertCreationKey = database.prepare("INSERT INTO run_creation_keys (creation_key, run_id, project_id) VALUES (?, ?, ?)");
     const readRun = database.prepare("SELECT runs.state, run_snapshots.* FROM runs JOIN run_snapshots ON runs.id = run_snapshots.run_id WHERE runs.id = ?");
     return {
-      createRun(projectId) {
+      createRun(projectId, creationKey) {
         checkId(projectId);
+        if (creationKey !== undefined && (typeof creationKey !== "string" || !/^[A-Za-z0-9._~-]{1,200}$/.test(creationKey))) return { ok: false, reason: "invalid-creation-key" };
         database.exec("BEGIN IMMEDIATE");
         try {
+          if (creationKey !== undefined) {
+            const existing = readCreationKey.get(creationKey);
+            if (existing) {
+              if (existing.project_id !== projectId) { database.exec("COMMIT"); return { ok: false, reason: "creation-key-conflict" }; }
+              if (typeof existing.run_id !== "string") throw new Error("Invalid creation key record.");
+              const run = this.getRun(existing.run_id);
+              if (!run) throw new Error("Missing run for creation key.");
+              database.exec("COMMIT"); return { ok: true, run };
+            }
+          }
           const scope = this.getProject(projectId);
           if (!scope) { database.exec("COMMIT"); return { ok: false, reason: "project-not-found" }; }
           const id = randomUUID();
@@ -100,6 +117,7 @@ export function openProjectRepository(databasePath: string): ProjectRepository {
           const snapshotHash = createHash("sha256").update(scopeJson).digest("hex");
           insertRun.run(id);
           insertSnapshot.run(id, projectId, scopeJson, snapshotHash);
+          if (creationKey !== undefined) insertCreationKey.run(creationKey, id, projectId);
           database.exec("COMMIT");
           return { ok: true, run: { id, projectId, state: "queued", scope, snapshotVersion: 1, snapshotHash } };
         } catch (error) { database.exec("ROLLBACK"); throw error; }

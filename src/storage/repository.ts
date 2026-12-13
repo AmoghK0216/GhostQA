@@ -10,7 +10,7 @@ export interface StorageContract {
 export interface ProjectRepository {
   saveProject(id: string, input: TargetScopeInput): TargetScopeResult;
   getProject(id: string): TargetScope | null;
-  createRun(projectId: string): { readonly ok: true; readonly run: RunRecord } | { readonly ok: false; readonly reason: "project-not-found" };
+  createRun(projectId: string, creationKey?: string): { readonly ok: true; readonly run: RunRecord } | { readonly ok: false; readonly reason: "project-not-found" | "creation-key-conflict" | "invalid-creation-key" };
   getRun(id: string): RunRecord | null;
   getRunState(id: string): RunState | null;
   transitionRun(id: string, expected: RunState, next: RunState): RunTransitionResult;
