@@ -1,0 +1,33 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { launchFixtureBrowser } from "../../dist/worker/fixture-browser.js";
+import { observeFixtureConsole } from "../../dist/worker/fixture-console.js";
+
+test("fixture console errors are attributed once and remain bounded observations", { timeout: 20_000 }, async (t) => {
+  const session = await launchFixtureBrowser("console-error");
+  t.after(() => session.close());
+  const observer = observeFixtureConsole(session.page, "page-1");
+  t.after(() => observer.dispose());
+  assert.throws(() => observeFixtureConsole(session.page, "duplicate"));
+  await observer.withAction("open-console", () => session.page.getByRole("link", { name: "Open console demo" }).click());
+  await observer.withAction("emit-error", () => session.page.locator("#error").click());
+  assert.deepEqual(observer.observations(), [{ pageId: "page-1", path: "/console", actionWindowId: "emit-error", text: "Synthetic console error" }]);
+  await observer.withAction("emit-log", () => session.page.locator("#log").click());
+  assert.equal(observer.observations().length, 1);
+  await observer.withAction("emit-long", () => session.page.locator("#long-error").click());
+  const observations = observer.observations();
+  assert.equal(observations.length, 2);
+  assert.deepEqual(observations[1], { pageId: "page-1", path: "/console", actionWindowId: "emit-long", text: "x".repeat(512) });
+  await observer.withAction("schedule", () => session.page.locator("#schedule-error").click());
+  assert.equal(observer.observations().length, 2);
+  await observer.withAction("later-window", () => session.page.locator("#release-error").click());
+  assert.deepEqual(observer.observations()[2], { pageId: "page-1", path: "/console", actionWindowId: "later-window", text: "Delayed synthetic error" });
+  observer.dispose();
+  await session.page.locator("#error").click();
+  assert.equal(observer.observations().length, 3);
+  const replacement = observeFixtureConsole(session.page, "page-2");
+  t.after(() => replacement.dispose());
+  await replacement.withAction("reattached", () => session.page.locator("#error").click());
+  assert.equal(replacement.observations().length, 1);
+  assert.equal(replacement.observations()[0].actionWindowId, "reattached");
+});

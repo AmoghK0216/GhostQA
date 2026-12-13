@@ -5,6 +5,7 @@ import { observeFixtureControls, resolveFixtureControl } from "./fixture-observa
 import { createNavigationHome } from "../fixtures/navigation-home.js";
 import { createAssertionFixture } from "../fixtures/assertion.js";
 import { createOverflowFixture } from "../fixtures/overflow.js";
+import { createConsoleFixture } from "../fixtures/console.js";
 
 const fixturePages = new WeakMap<Page, string>();
 
@@ -27,8 +28,8 @@ function closeFixture(server: Server): Promise<void> {
   });
 }
 
-export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" | "overflow-healthy" | "overflow-defective" = "navigation-home", variant: "healthy" | "defective" | "browser-abort" = "healthy"): Promise<FixtureBrowser> {
-  const fixture = kind === "assertion" ? createAssertionFixture(variant) : kind === "overflow-healthy" ? createOverflowFixture("healthy") : kind === "overflow-defective" ? createOverflowFixture("defective") : createNavigationHome();
+export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" | "overflow-healthy" | "overflow-defective" | "console-error" = "navigation-home", variant: "healthy" | "defective" | "browser-abort" = "healthy"): Promise<FixtureBrowser> {
+  const fixture = kind === "assertion" ? createAssertionFixture(variant) : kind === "overflow-healthy" ? createOverflowFixture("healthy") : kind === "overflow-defective" ? createOverflowFixture("defective") : kind === "console-error" ? createConsoleFixture() : createNavigationHome();
   const ready = once(fixture, "listening");
   fixture.listen(0, "127.0.0.1");
 
