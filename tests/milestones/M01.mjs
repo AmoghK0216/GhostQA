@@ -20,7 +20,7 @@ test("the built GhostQA server renders its placeholder", { timeout: 10_000 }, as
     once(output, "line"),
     exited.then(([code]) => assert.fail(`GhostQA exited before startup (code ${code}).`)),
   ]);
-  assert.match(line, /^GhostQA is listening at http:\/\/localhost:\d+\/$/);
+  assert.match(line, /^GhostQA is listening at http:\/\/127\.0\.0\.1:\d+\/$/);
   const address = line.slice("GhostQA is listening at ".length);
   const response = await fetch(address, { signal: context.signal });
   assert.equal(response.status, 200);
