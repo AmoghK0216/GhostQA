@@ -26,8 +26,8 @@ function closeFixture(server: Server): Promise<void> {
   });
 }
 
-export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" = "navigation-home"): Promise<FixtureBrowser> {
-  const fixture = kind === "assertion" ? createAssertionFixture("healthy") : createNavigationHome();
+export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" = "navigation-home", variant: "healthy" | "defective" | "browser-abort" = "healthy"): Promise<FixtureBrowser> {
+  const fixture = kind === "assertion" ? createAssertionFixture(variant) : createNavigationHome();
   const ready = once(fixture, "listening");
   fixture.listen(0, "127.0.0.1");
 

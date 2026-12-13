@@ -28,7 +28,8 @@ export async function executeFixtureTransition(page: Page, state: DiscoveryState
   if (!target) return { ok: false, reason: "stale-state" };
   try {
     const href = await target.getAttribute("href");
-    const destinationUrl = href ? new URL(href, sourceUrl).href : null;
+    const formAction = await target.evaluate((element) => element instanceof HTMLButtonElement || element instanceof HTMLInputElement ? element.form?.getAttribute("action") : null);
+    const destinationUrl = href || formAction ? new URL((href || formAction)!, sourceUrl).href : null;
     if (!await bound.action.dispatch()) return { ok: false, reason: "stale-state" };
     if (destinationUrl && destinationUrl !== sourceUrl) await page.waitForURL(destinationUrl, { waitUntil: "load", timeout: 5000 });
     const next = await captureDiscoveryState(page);
