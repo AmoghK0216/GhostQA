@@ -1,0 +1,5 @@
+# Keep the initial publication limited to these root files.
+*
+!/.gitignore
+!/README.md
+!/.env.example
