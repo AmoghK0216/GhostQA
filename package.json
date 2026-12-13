@@ -11,6 +11,7 @@
   "scripts": {
     "build": "tsc --project tsconfig.json",
     "start": "node dist/server/index.js",
+    "fixture": "node dist/fixtures/index.js",
     "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
