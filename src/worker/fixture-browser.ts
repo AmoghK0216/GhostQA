@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { createNavigationHome } from "../fixtures/navigation-home.js";
 
 export interface FixtureBrowser {
@@ -47,7 +47,16 @@ export async function launchFixtureBrowser(): Promise<FixtureBrowser> {
     }
     const origin = `http://127.0.0.1:${address.port}`;
 
-    browser = await chromium.launch();
+    process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
+    const { chromium } = await import("playwright");
+    try {
+      browser = await chromium.launch();
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("Executable doesn't exist")) {
+        throw new Error("Run npm run setup to install the pinned Chromium browser.", { cause: error });
+      }
+      throw error;
+    }
     context = await browser.newContext({ serviceWorkers: "block" });
     await context.route("**/*", (route) => {
       if (new URL(route.request().url()).origin === origin) {
