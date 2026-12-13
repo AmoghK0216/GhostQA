@@ -11,12 +11,13 @@ export interface DiscoveryObservation {
 }
 export type DiscoveryPlanner = (observation: DiscoveryObservation) => Promise<unknown>;
 type Evidence = Extract<FixtureTransitionResult, { ok: true }>["evidence"];
-export type DiscoveryStopReason = "cancelled" | "terminal" | "repeat" | "budget" | "model-failure" | "invalid-decision" | "stale-state" | "unknown-control" | "execution-failed" | "observation-failure";
+export type DiscoveryStopReason = "cancelled" | "terminal" | "repeat" | "budget" | "action-quota" | "model-failure" | "invalid-decision" | "stale-state" | "unknown-control" | "execution-failed" | "observation-failure";
 export interface DiscoveryRunResult {
   readonly stopReason: DiscoveryStopReason;
   readonly edges: readonly FixtureTransition[];
   readonly evidence: readonly Evidence[];
   readonly decisions: number;
+  readonly actions: number;
 }
 
 async function requestDecision(planner: DiscoveryPlanner, observation: DiscoveryObservation, signal?: AbortSignal): Promise<unknown> {
@@ -46,15 +47,18 @@ async function requestDecision(planner: DiscoveryPlanner, observation: Discovery
 }
 
 /** Sequential fixture discovery. The planner sees observations, never browser handles. */
-export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner, options: { maxDecisions?: number; signal?: AbortSignal } = {}): Promise<DiscoveryRunResult> {
+export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner, options: { maxDecisions?: number; maxActions?: number; signal?: AbortSignal } = {}): Promise<DiscoveryRunResult> {
   const maxDecisions = options.maxDecisions ?? 8;
   if (!Number.isInteger(maxDecisions) || maxDecisions < 1 || maxDecisions > 8) throw new RangeError("maxDecisions must be an integer from 1 to 8.");
+  const maxActions = options.maxActions ?? 8;
+  if (!Number.isInteger(maxActions) || maxActions < 0 || maxActions > 8) throw new RangeError("maxActions must be an integer from 0 to 8.");
   const edges: FixtureTransition[] = [];
   const evidence: Evidence[] = [];
   const attempted = new Set<string>();
   let decisions = 0;
+  let actions = 0;
   let state: DiscoveryState | undefined;
-  const result = (stopReason: DiscoveryStopReason): DiscoveryRunResult => ({ stopReason, edges, evidence, decisions });
+  const result = (stopReason: DiscoveryStopReason): DiscoveryRunResult => ({ stopReason, edges, evidence, decisions, actions });
   try {
     if (options.signal?.aborted) return result("cancelled");
     try { state = await captureDiscoveryState(page); } catch { return result("observation-failure"); }
@@ -72,8 +76,10 @@ export async function runFixtureDiscovery(page: Page, planner: DiscoveryPlanner,
       if (bound.action.type === "terminal") return result("terminal");
       const key = JSON.stringify([path, state.controls, bound.action.controlId]);
       if (attempted.has(key)) return result("repeat");
-      attempted.add(key);
       if (options.signal?.aborted) return result("cancelled");
+      if (actions >= maxActions) return result("action-quota");
+      attempted.add(key);
+      actions += 1;
       const transition = await executeFixtureTransition(page, state, proposal);
       if (!transition.ok) return result(transition.reason === "unsupported-decision" ? "invalid-decision" : transition.reason);
       edges.push(transition.edge);
