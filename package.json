@@ -13,6 +13,7 @@
     "start": "node dist/server/index.js",
     "fixture": "node dist/fixtures/index.js",
     "setup": "node scripts/setup.mjs",
+    "doctor": "node scripts/doctor.mjs",
     "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
