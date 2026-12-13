@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import type { StorageContract } from "./repository.js";
+import type { ProjectRepository, StorageContract } from "./repository.js";
+import { validateTargetScope } from "../scope/target-scope.js";
 
 /** Open only a newly created disposable diagnostic database. */
 export function openSqliteContract(databasePath: string): StorageContract {
@@ -27,6 +28,64 @@ export function openSqliteContract(databasePath: string): StorageContract {
         catch (error) { foreignKeyRejected = !!error && typeof error === "object" && "errcode" in error && error.errcode === 787; }
         if (!foreignKeyRejected || database.prepare("SELECT parent_id FROM child").get() !== undefined) throw new Error("Foreign key enforcement failed.");
         return { binding: true, rollback: true, foreignKeys: true, readWrite: true };
+      },
+      close() { database.close(); },
+    };
+  } catch (error) { database.close(); throw error; }
+}
+
+/** Open a durable project store and apply its schema migrations atomically. */
+export function openProjectRepository(databasePath: string): ProjectRepository {
+  const database = new DatabaseSync(databasePath, { enableForeignKeyConstraints: true });
+  try {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const version = database.prepare("PRAGMA user_version").get()?.user_version;
+      if (version !== 0 && version !== 1) throw new Error("Unsupported project database version.");
+      if (version === 0) {
+        database.exec(`CREATE TABLE projects (
+          id TEXT PRIMARY KEY NOT NULL,
+          profile TEXT NOT NULL,
+          target_url TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          path_prefix TEXT NOT NULL,
+          asset_origins TEXT NOT NULL,
+          excluded_paths TEXT NOT NULL,
+          authorized INTEGER NOT NULL CHECK (authorized = 1)
+        ); PRAGMA user_version = 1;`);
+      }
+      database.exec("COMMIT");
+    } catch (error) { database.exec("ROLLBACK"); throw error; }
+    const save = database.prepare(`INSERT INTO projects (id, profile, target_url, origin, path_prefix, asset_origins, excluded_paths, authorized)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+      ON CONFLICT(id) DO UPDATE SET profile=excluded.profile, target_url=excluded.target_url, origin=excluded.origin,
+        path_prefix=excluded.path_prefix, asset_origins=excluded.asset_origins, excluded_paths=excluded.excluded_paths, authorized=excluded.authorized`);
+    const read = database.prepare("SELECT * FROM projects WHERE id = ?");
+    const checkId = (id: string) => {
+      if (typeof id !== "string" || id.length === 0 || id.length > 200 || id.trim() !== id) throw new Error("Invalid project ID.");
+    };
+    return {
+      saveProject(id, input) {
+        checkId(id);
+        const result = validateTargetScope(input);
+        if (!result.ok) return result;
+        const scope = result.scope;
+        save.run(id, scope.profile, scope.targetUrl, scope.origin, scope.pathPrefix, JSON.stringify(scope.assetOrigins), JSON.stringify(scope.excludedPaths));
+        return result;
+      },
+      getProject(id) {
+        checkId(id);
+        const row = read.get(id);
+        if (!row) return null;
+        if ((row.profile !== "public" && row.profile !== "localhost") || typeof row.target_url !== "string" ||
+            typeof row.origin !== "string" || typeof row.path_prefix !== "string" || typeof row.asset_origins !== "string" ||
+            typeof row.excluded_paths !== "string" || row.authorized !== 1) throw new Error("Invalid stored project.");
+        const assetOrigins: unknown = JSON.parse(row.asset_origins);
+        const excludedPaths: unknown = JSON.parse(row.excluded_paths);
+        if (!Array.isArray(assetOrigins) || !assetOrigins.every((item) => typeof item === "string") ||
+            !Array.isArray(excludedPaths) || !excludedPaths.every((item) => typeof item === "string")) throw new Error("Invalid stored project.");
+        return { profile: row.profile, targetUrl: row.target_url, origin: row.origin, pathPrefix: row.path_prefix,
+          assetOrigins, excludedPaths, authorized: true };
       },
       close() { database.close(); },
     };

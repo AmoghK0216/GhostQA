@@ -1,4 +1,10 @@
 import { createServer } from "node:http";
+import { mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { openProjectRepository } from "../storage/sqlite-repository.js";
+import type { ProjectRepository } from "../storage/repository.js";
+import type { TargetScopeInput } from "../scope/target-scope.js";
 
 const placeholder = `<!doctype html>
 <html lang="en">
@@ -13,16 +19,6 @@ const placeholder = `<!doctype html>
 </html>
 `;
 
-const server = createServer((request, response) => {
-  if (request.method !== "GET" || request.url !== "/") {
-    response.writeHead(404).end();
-    return;
-  }
-
-  response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-  response.end(placeholder);
-});
-
 const host = "127.0.0.1";
 const configuredPort = process.env.GHOSTQA_PORT ?? "3000";
 const requestedPort = Number(configuredPort);
@@ -30,6 +26,59 @@ if (!/^\d+$/.test(configuredPort) || requestedPort > 65535) {
   console.error("GHOSTQA_PORT must be an integer from 0 to 65535.");
   process.exit(1);
 }
+const dataDirectory = process.env.GHOSTQA_DATA_DIR ?? join(homedir(), ".ghostqa");
+let repository: ProjectRepository | undefined;
+function projectRepository(): ProjectRepository {
+  if (!repository) {
+    if (!dataDirectory.trim()) throw new Error("Invalid data directory.");
+    mkdirSync(dataDirectory, { recursive: true });
+    repository = openProjectRepository(join(dataDirectory, "projects.sqlite"));
+  }
+  return repository;
+}
+const server = createServer(async (request, response) => {
+  const address = server.address();
+  const origin = address && typeof address !== "string" ? `http://${host}:${address.port}` : "";
+  // Guard the new write surface from browser cross-origin requests and DNS rebinding.
+  if (request.headers.host !== origin.slice("http://".length)) { response.writeHead(403).end(); return; }
+  if (request.method === "GET" && request.url === "/") {
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    response.end(placeholder);
+    return;
+  }
+  const match = request.url?.match(/^\/api\/projects\/([A-Za-z0-9_-]{1,200})$/);
+  if (!match || (request.method !== "GET" && request.method !== "PUT")) { response.writeHead(404).end(); return; }
+  const json = (status: number, value: unknown) => {
+    response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    response.end(JSON.stringify(value));
+  };
+  try {
+    if (request.method === "GET") {
+      const project = projectRepository().getProject(match[1]);
+      if (!project) { json(404, { error: "project-not-found" }); return; }
+      json(200, project);
+      return;
+    }
+    if (request.headers.origin !== origin || request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      json(403, { error: "write-forbidden" }); return;
+    }
+    const chunks: Buffer[] = [];
+    let bodyLength = 0;
+    for await (const chunk of request) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bodyLength += bytes.length;
+      if (bodyLength > 65536) { json(413, { error: "body-too-large" }); return; }
+      chunks.push(bytes);
+    }
+    let input: TargetScopeInput;
+    try { input = JSON.parse(Buffer.concat(chunks, bodyLength).toString("utf8")); } catch { json(400, { error: "invalid-json" }); return; }
+    if (!input || typeof input !== "object" || Array.isArray(input)) { json(400, { error: "invalid-json" }); return; }
+    const result = projectRepository().saveProject(match[1], { ...input, reservedPorts: [address && typeof address !== "string" ? address.port : requestedPort] });
+    json(result.ok ? 200 : 400, result);
+  } catch {
+    json(500, { error: "storage-unavailable" });
+  }
+});
 
 server.once("listening", () => {
   const address = server.address();
@@ -46,9 +95,8 @@ server.on("error", (error: NodeJS.ErrnoException) => {
     server.listen(listenPort, host);
     return;
   }
-
   console.error(`GhostQA could not bind to ${host}:${listenPort}: ${error.message}`);
   process.exitCode = 1;
 });
-
+server.on("close", () => repository?.close());
 server.listen(listenPort, host);
