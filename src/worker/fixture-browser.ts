@@ -4,6 +4,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { observeFixtureControls, resolveFixtureControl } from "./fixture-observation.js";
 import { createNavigationHome } from "../fixtures/navigation-home.js";
 import { createAssertionFixture } from "../fixtures/assertion.js";
+import { createOverflowFixture } from "../fixtures/overflow.js";
 
 const fixturePages = new WeakMap<Page, string>();
 
@@ -26,8 +27,8 @@ function closeFixture(server: Server): Promise<void> {
   });
 }
 
-export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" = "navigation-home", variant: "healthy" | "defective" | "browser-abort" = "healthy"): Promise<FixtureBrowser> {
-  const fixture = kind === "assertion" ? createAssertionFixture(variant) : createNavigationHome();
+export async function launchFixtureBrowser(kind: "navigation-home" | "assertion" | "overflow-healthy" | "overflow-defective" = "navigation-home", variant: "healthy" | "defective" | "browser-abort" = "healthy"): Promise<FixtureBrowser> {
+  const fixture = kind === "assertion" ? createAssertionFixture(variant) : kind === "overflow-healthy" ? createOverflowFixture("healthy") : kind === "overflow-defective" ? createOverflowFixture("defective") : createNavigationHome();
   const ready = once(fixture, "listening");
   fixture.listen(0, "127.0.0.1");
 

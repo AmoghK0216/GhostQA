@@ -1,11 +1,14 @@
 import { createAssertionFixture } from "./assertion.js";
 import { createNavigationHome } from "./navigation-home.js";
+import { createOverflowFixture } from "./overflow.js";
 
 const fixtures = new Map([
   ["navigation-home", createNavigationHome],
   ["assertion-healthy", () => createAssertionFixture("healthy")],
   ["assertion-defective", () => createAssertionFixture("defective")],
   ["browser-abort", () => createAssertionFixture("browser-abort")],
+  ["overflow-healthy", () => createOverflowFixture("healthy")],
+  ["overflow-defective", () => createOverflowFixture("defective")],
 ]);
 
 const [name, ...extra] = process.argv.slice(2);
